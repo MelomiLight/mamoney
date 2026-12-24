@@ -58,7 +58,7 @@ const COLORS = ['#ef4444', '#f97316', '#f59e0b', '#eab308', '#84cc16', '#22c55e'
   '#d946ef', '#ec4899', '#f43f5e', '#a16207', '#78716c', '#64748b', '#334155'];
 
 const UI_ICONS = new Set(['plus', 'x', 'chevron-left', 'chevron-right', 'list', 'chart-pie', 'settings',
-  'arrow-down-wide-narrow', 'arrow-up-narrow-wide', 'arrow-right', 'trash-2', 'download', 'upload', 'check', 'search', 'arrow-down', 'mic', 'key-round', 'lightbulb', 'copy']);
+  'arrow-down-wide-narrow', 'arrow-up-narrow-wide', 'arrow-right', 'trash-2', 'download', 'upload', 'check', 'search', 'arrow-down', 'arrow-up', 'lightbulb', 'copy']);
 const PICKER_ICONS = Object.keys(ICONS).filter(n => !UI_ICONS.has(n));
 
 /* kinds: income source → wallet → category.
@@ -242,9 +242,9 @@ const dateOf = s => { const [y, m, d] = s.split('-').map(Number); return new Dat
 const dayDiff = (a, b) => Math.round((b - a) / 864e5);
 const shortDate = d => `${d.getDate()} ${MON[d.getMonth()]}`;
 
-/* ---------- pay-period plan: "можно потратить сегодня" ----------
-   Daily limit = (money − unpaid bills − reserve, as of the start of today) / days left until payday.
-   Overspend today → tomorrow's limit shrinks; underspend → it grows. */
+/* ---------- pay-period plan ----------
+   Free money = wallets − unpaid bills − reserve, until payday. No daily limit: the card shows the facts
+   and how long the money lasts at the usual pace. */
 function payPeriod(ref = new Date()) {
   const days = [...new Set(S.plan.paydays)].filter(d => d >= 1 && d <= 31).sort((a, b) => a - b);
   if (!days.length) return null;
@@ -285,15 +285,29 @@ function planInfo() {
   const billsLeft = unpaid.reduce((a, b) => a + b.b.amount, 0);
   const daysLeft = dayDiff(pp.today, pp.end); // including today
   const free = balance - p.reserve - billsLeft;
-  const limit = Math.max(0, (free + spentToday) / daysLeft);
-  const leftToday = limit - spentToday;
-  const tomorrow = daysLeft > 1 ? Math.max(0, free / (daysLeft - 1)) : null;
-  return { ...pp, balance, spentToday, spentPeriod, daysLeft, limit, leftToday, tomorrow, free, bills, unpaid, billsLeft };
+  const short = billsLeft > 0 ? Math.max(0, billsLeft - balance) : 0; // not enough even for the bills — the only alarm
+  const usual = usualSpend();
+  const lasts = usual > 0 && free > 0 ? Math.floor(free / usual) : null; // days at the usual pace
+  return { ...pp, balance, spentToday, spentPeriod, daysLeft, free, short, usual, lasts, bills, unpaid, billsLeft };
+}
+
+// Average spending per day over the last 30 full days (or since the first record), bills and installments apart.
+// null until there's a week of records.
+function usualSpend() {
+  const first = S.tx.reduce((a, t) => (!a || t.date < a ? t.date : a), null);
+  if (!first) return null;
+  const t0 = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const days = Math.min(30, dayDiff(dateOf(first), t0));
+  if (days < 7) return null;
+  const from = ymd(new Date(t0.getFullYear(), t0.getMonth(), t0.getDate() - days)), tdy = ymd(t0);
+  let sum = 0;
+  for (const t of S.tx) if (t.date >= from && t.date < tdy && outflow(t)) sum += t.amount;
+  return sum / days;
 }
 
 /* ---------- mandatory payments (bills) ----------
    A bill belongs to the pay period its due day falls in. Until it is paid,
-   its amount is set aside and excluded from the daily limit. */
+   its amount is set aside and excluded from the free money. */
 const dueIn = (b, y, m) => new Date(y, m, Math.min(b.day, new Date(y, m + 1, 0).getDate()));
 
 function billsInPeriod(pp) {
@@ -415,9 +429,7 @@ function renderHome() {
   UI.animate = false;
 
   view.innerHTML = `<div class="${anim}">
-    <div class="today-line">Сегодня потрачено <b>${fmt(spentToday)}</b></div>
-    ${storiesRow()}
-    ${planCard()}
+    ${planCard() || `<div class="today-line">Сегодня потрачено <b>${fmt(spentToday)}</b></div>`}
     ${quickBlock()}
     <div class="h2row"><h2>Доходы</h2><span class="total">${fmt(s.totalInc)}</span></div>
     <div class="row irow">
@@ -571,7 +583,7 @@ function debtsBlock() {
     ${sq('in', 'Тебе должны', st.sumIn, st.in)}${sq('out', 'Ты должен', st.sumOut, st.out)}</div>`;
 }
 
-// Daily spending for the last 14 days, oldest first (bill payments excluded, like the limit)
+// Daily spending for the last 14 days, oldest first (bill payments excluded)
 function spendDays(n = 14) {
   const out = [];
   for (let k = n - 1; k >= 0; k--) out.push(ymd(new Date(now.getFullYear(), now.getMonth(), now.getDate() - k)));
@@ -580,40 +592,25 @@ function spendDays(n = 14) {
   return out.map(d => by[d]);
 }
 
-// Yesterday's limit by the same rule: the money left at the end of yesterday plus what was spent yesterday,
-// spread over the days that were left then. null when yesterday belongs to the previous pay period.
-function yesterdayLimit(p) {
-  const y = new Date(p.today.getFullYear(), p.today.getMonth(), p.today.getDate() - 1);
-  if (y < p.start) return null;
-  const ys = ymd(y), tdy = ymd(p.today);
-  let spentY = 0;
-  for (const t of S.tx) if (t.date === ys && outflow(t)) spentY += t.amount;
-  const freeY = countedBalance(balances(tdy)) - S.plan.reserve - p.billsLeft;
-  return Math.max(0, (freeY + spentY) / (p.daysLeft + 1));
+function sparkBlock() {
+  const days = spendDays(), top = Math.max(...days, 1);
+  return `<div class="spark-head"><span>Траты за 14 дней</span><span>сегодня</span></div>
+    <div class="spark">${days.map((v, i) => `<i class="${i === days.length - 1 ? 'now' : ''}" style="height:${Math.max(4, (v / top) * 100)}%"></i>`).join('')}</div>`;
 }
 
 function planCard() {
   const p = planInfo();
   if (!p) return '';
-  const over = p.leftToday < 0;
-  const state = over || p.free <= 0 ? 'over' : p.limit > 0 && p.leftToday < p.limit * .2 ? 'warn' : '';
-  let note = '';
-  if (p.free <= 0) note = `Не хватает ${fmt(-p.free)} на ${p.unpaid.length ? 'платежи' : 'запас'} до ${shortDate(p.end)}.`;
-  else if (over && p.tomorrow !== null) note = `Завтра лимит станет ${fmt0(p.tomorrow)}.`;
-  else if (state === 'warn') note = `Потрачено ${fmt0(p.spentToday)} из ${fmt0(p.limit)}`;
-  const yl = yesterdayLimit(p);
-  const d = yl === null ? 0 : Math.round(p.limit) - Math.round(yl);
-  const delta = !over && Math.abs(d) >= 1
-    ? `<div class="plan-delta ${d < 0 ? 'down' : ''}">${d > 0 ? '+' : '−'}${fmt0(Math.abs(d))} к вчерашнему лимиту</div>` : '';
-  const days = spendDays(), top = Math.max(...days, 1);
-  return `<section class="sec plan ${state}" data-act="plan">
-    <div class="plan-label">${over ? 'Перерасход сегодня' : 'Можно потратить сегодня'}</div>
-    <div class="plan-big" data-count="${Math.round(over ? -p.leftToday : p.leftToday)}">${fmt0(over ? -p.leftToday : p.leftToday)}</div>
-    ${delta}
-    <div class="spark-head"><span>Траты за 14 дней</span><span>сегодня</span></div>
-    <div class="spark">${days.map((v, i) => `<i class="${i === days.length - 1 ? 'now' : ''}" style="height:${Math.max(4, (v / top) * 100)}%;animation-delay:${i * 18}ms"></i>`).join('')}</div>
-    <div class="plan-meta"><span>${p.daysLeft} ${plural(p.daysLeft, DAYS)} до зарплаты · ${shortDate(p.end)}</span><span>≈ ${fmt0(p.limit)} в день</span></div>
-    ${note ? `<div class="plan-note">${note}</div>` : ''}
+  const free = Math.max(0, p.free);
+  const right = p.short ? `не хватает ${fmt0(p.short)} на платежи`
+    : p.free <= 0 ? (p.unpaid.length ? 'осталось только на платежи' : p.reserve ? 'остался только запас' : 'свободных денег нет')
+    : p.lasts === null ? ''
+    : p.lasts >= p.daysLeft ? 'хватит до зарплаты'
+    : p.lasts < 1 ? 'хватит меньше чем на день' : `хватит на ${p.lasts} ${plural(p.lasts, DAYS)}`;
+  return `<section class="sec plan compact ${p.short ? 'over' : ''}" data-act="plan">
+    <div class="plan-row"><span class="plan-label">Свободно</span><span class="plan-big" data-count="${Math.round(free)}">${fmt0(free)}</span></div>
+    <div class="plan-meta"><span>Сегодня ${fmt0(p.spentToday)}</span><span>${p.daysLeft} ${plural(p.daysLeft, DAYS)} до зарплаты</span></div>
+    ${right ? `<div class="plan-last">${capFirst(right)}${p.lasts !== null ? ' при обычных тратах' : ''}</div>` : ''}
     ${billSoonLine(p)}
   </section>`;
 }
@@ -637,7 +634,7 @@ function billSoonLine(p) {
   return `<div class="plan-bill ${d < 0 ? 'late' : ''}">${icon(o.b.bank ? 'credit-card' : 'repeat')}<span>${when} <b>${esc(o.b.bank ? findBank(o.b.bank)?.name || '' : o.b.name)}</b></span><b>${fmt(o.b.amount)}</b>${bank ? `<button class="pay-btn" data-act="pay-bank" data-id="${o.b.bank}">Оплачено</button>` : ''}</div>`;
 }
 
-// The limit rolls to its new value instead of jumping
+// The amount rolls to its new value instead of jumping
 function countUp() {
   const el = $('.plan-big[data-count]', view);
   if (!el) return;
@@ -688,12 +685,9 @@ function quickBlock() {
   }).join('');
   return `<section class="quick">
     <div class="h2row"><h2>Быстрые траты</h2>${S.quick.length ? `<button class="sort-btn" data-act="quick-manage">${icon('pencil')}Настроить</button>` : ''}</div>
-    <div class="qline">
-      <div class="row qrow">
+    <div class="row qrow">
         ${chips}${suggChips}
         <button class="qchip add" data-act="quick-new"><span class="qcoin">${icon('plus')}</span><span class="qtext"><b>${S.quick.length ? 'Ещё' : 'Создать'}</b><small>одно касание</small></span></button>
-      </div>
-      <button class="mic-btn" data-act="voice" aria-label="Записать траты голосом или текстом">${icon('mic')}</button>
     </div>
   </section>`;
 }
@@ -816,7 +810,7 @@ function billsBlock(info) {
   }).join('');
   const monthly = bills.reduce((a, b) => a + b.amount, 0);
   return `<div class="label lrow"><span>Обязательные платежи и подписки</span>${monthly ? `<small>${fmt(monthly)} в месяц</small>` : ''}</div>
-    ${rows ? `<div class="list bills">${rows}</div>` : '<div class="set-note" style="padding:0 0 8px">Аренда, коммуналка, интернет, кредиты, подписки. Деньги на них откладываются заранее, и дневной лимит их не трогает. За неделю до списания на главной появится напоминание.</div>'}
+    ${rows ? `<div class="list bills">${rows}</div>` : '<div class="set-note" style="padding:0 0 8px">Аренда, коммуналка, интернет, кредиты, подписки. Деньги на них откладываются заранее, и в «Свободно» они не входят. За неделю до списания на главной появится напоминание.</div>'}
     <button class="btn add-bill" id="bill-add">${icon('plus')} Добавить платёж</button>`;
 }
 
@@ -874,8 +868,6 @@ function openPlan() {
   const info = planInfo();
   let top = '';
   if (info) {
-    const over = info.leftToday < 0;
-    const state = over || info.free <= 0 ? 'over' : info.limit > 0 && info.leftToday < info.limit * .2 ? 'warn' : '';
     // where the money in the wallets goes: free to spend, set aside for bills, kept as the reserve
     const parts = [
       ['free', 'Свободно', Math.max(0, info.free)],
@@ -883,9 +875,9 @@ function openPlan() {
       ['res', 'Запас', p.reserve],
     ].filter(x => x[2] > 0);
     const sum = parts.reduce((a, x) => a + x[2], 0) || 1;
-    const kpi = (k, v, cls = '') => `<div class="pk ${cls}"><span>${k}</span><b>${v}</b></div>`;
+    const kpi = (k, v) => `<div class="pk"><span>${k}</span><b>${v}</b></div>`;
     top = `
-      <div class="sec plan ${state} plan-sum">
+      <div class="sec plan ${info.short ? 'over' : ''} plan-sum">
         <div class="plan-label">Свободно до ${shortDate(info.end)}</div>
         <div class="plan-big">${fmt0(info.free)}</div>
         <div class="split">${parts.map(([c, , v]) => `<i class="${c}" style="flex:${v / sum}"></i>`).join('')}</div>
@@ -893,16 +885,16 @@ function openPlan() {
           <span><i class="w"></i>В кошельках ${fmt0(info.balance)}</span>
           ${parts.map(([c, n, v]) => `<span><i class="${c}"></i>${n} ${fmt0(v)}</span>`).join('')}
         </div>
+        ${sparkBlock()}
       </div>
       <div class="pks">
-        ${kpi('Лимит на сегодня', fmt0(info.limit))}
-        ${kpi('Потрачено сегодня', fmt0(info.spentToday), over ? 'neg' : '')}
+        ${kpi('Обычно в день', info.usual === null ? '—' : fmt0(info.usual))}
+        ${kpi('Потрачено сегодня', fmt0(info.spentToday))}
         ${kpi('За период', fmt0(info.spentPeriod))}
         ${kpi('До зарплаты', `${info.daysLeft} ${plural(info.daysLeft, DAYS)}`)}
       </div>
-      ${info.tomorrow !== null ? `<div class="pk-wide">Если сегодня больше не тратить, завтра лимит будет <b>${fmt0(info.tomorrow)}</b></div>` : ''}
-      <details class="how"><summary>Как считается лимит</summary>
-        <p>Каждое утро: (деньги в кошельках − неоплаченные платежи − запас) ÷ дни до зарплаты. Потратил меньше — завтра лимит вырастет, больше — уменьшится. Депозиты и долги не считаются тратами.</p></details>
+      <details class="how"><summary>Как это считается</summary>
+        <p>Свободно = деньги в кошельках − неоплаченные платежи − запас. «Обычно в день» — средние траты за последние 30 дней без обязательных платежей и рассрочек; по ним видно, на сколько дней хватит денег. Переводы на депозиты и долги не считаются тратами.</p></details>
       <button class="btn add-bill" id="p-summary">${icon('chart-line')} Итоги прошлого периода</button>`;
   }
   const paydays = new Set(p.paydays);
@@ -1232,8 +1224,8 @@ function openLoanForm(id) {
     </div>
     <div class="field"><span>Платёж в месяц</span><input id="lf-pay" inputmode="decimal" placeholder="0 ₸" value="${ex?.pay || ''}" enterkeyhint="done"></div>
     <div class="vnote ok" id="lf-sum"></div>
+    ${ex ? `<button class="btn danger loan-del" id="lf-del">${icon('trash-2')} Удалить ${ex.kind === 'credit' ? 'кредит' : 'рассрочку'}</button>` : ''}
     <div class="actions">
-      ${ex ? `<button class="btn danger" id="lf-del" aria-label="Удалить">${icon('trash-2')}</button>` : ''}
       ${S.loans.length ? '<button class="btn" id="lf-back">Назад</button>' : ''}
       <button class="btn primary" id="lf-save">Сохранить</button>
     </div>`);
@@ -1309,10 +1301,10 @@ function openLoanForm(id) {
     toast(ex ? 'Изменено' : `«${name}» добавлена`, undo, !ex);
   };
   $('#lf-del', sh)?.addEventListener('click', () => {
-    if (!confirm(`Удалить «${ex.name}»? Записанные платежи останутся в расходах.`)) return;
+    if (!confirm(`Удалить «${ex.name}»?\n\nДолг исчезнет без погашения, деньги с кошелька не спишутся. Уже записанные платежи останутся в расходах.`)) return;
     const undo = snapshot();
     S.loans = S.loans.filter(l => l.id !== ex.id);
-    S.tx.forEach(t => { if (t.loan === ex.id) delete t.loan; });
+    // its payments keep the loan tag, so they never turn into everyday spending
     S.banks = S.banks.filter(b => S.loans.some(l => l.bank === b.id));
     save();
     render();
@@ -2172,7 +2164,7 @@ function openItem(kind, id, pre = {}) {
     ${kind === 'wallet' ? `<div class="seg kind-seg" id="i-kind"><button type="button" data-k="0">Кошелёк</button><button type="button" data-k="1">Депозит</button></div>` : ''}
     <div class="preview" id="pv"></div>
     ${ex && kind === 'wallet' ? `<button class="btn recon-btn" id="i-recon">${icon('landmark')} Сверить с банком${ex.checked ? `<small>последняя: ${dayLabel(ex.checked).toLowerCase()}</small>` : ''}</button>` : ''}
-    ${ex && it.dep ? `<div class="actions dep-acts"><button class="btn" id="i-topup">${icon('plus')} Пополнить</button><button class="btn" id="i-interest">${icon('percent')} Проценты</button></div>` : ''}
+    ${ex && it.dep ? `<div class="actions dep-acts"><button class="btn" id="i-topup">${icon('plus')} Пополнить</button><button class="btn" id="i-withdraw">${icon('arrow-up')} Снять</button><button class="btn" id="i-interest">${icon('percent')} Проценты</button></div>` : ''}
     <div class="field"><span>Название</span><input id="i-name" maxlength="30" placeholder="${{ income: 'Зарплата', wallet: it.dep ? 'Halyk депозит' : 'Kaspi Gold', category: 'Продукты' }[kind]}" value="${esc(it.name)}" autocomplete="off" enterkeyhint="done"></div>
     ${kind === 'wallet' ? `<div class="field"><span>${ex ? 'Начальный баланс' : 'Сейчас на счёте'}</span><input id="i-initial" inputmode="decimal" placeholder="0" value="${it.initial || ''}" enterkeyhint="done"></div>
     <div class="dep-fields" id="i-dep">
@@ -2180,7 +2172,7 @@ function openItem(kind, id, pre = {}) {
       <div class="field"><span>Цель</span><input id="i-goal" maxlength="24" placeholder="Подушка, отпуск…" value="${esc(it.goal || '')}" autocomplete="off" enterkeyhint="done"></div>
       <div class="field"><span>Сумма цели</span><input id="i-goal-amt" inputmode="decimal" placeholder="Нет" value="${it.goalAmount || ''}" enterkeyhint="done"></div>
       <div class="field"><span>Срок цели</span><input id="i-goal-date" type="month" value="${it.goalDate || ''}"></div>
-      <p class="set-note" style="padding:8px 0 0">Депозит не входит в «Можно потратить сегодня». Перевод с карты на депозит — не трата.</p>
+      <p class="set-note" style="padding:8px 0 0">Депозит не входит в «Свободно». Перевод с карты на депозит — не трата.</p>
     </div>` : ''}
     ${kind === 'category' ? `<div class="field"><span>Бюджет на месяц</span><input id="i-budget" inputmode="decimal" placeholder="Нет" value="${it.budget || ''}" enterkeyhint="done"></div>` : ''}
     <div class="label">Цвет</div>
@@ -2204,6 +2196,11 @@ function openItem(kind, id, pre = {}) {
   paintKind();
   kindSeg?.addEventListener('click', e => { const b = e.target.closest('[data-k]'); if (b) { it.dep = !!+b.dataset.k; paintKind(); } });
   $('#i-topup', sh)?.addEventListener('click', () => openTx({ type: 'transfer', from: usualWallet(), to: id }));
+  $('#i-withdraw', sh)?.addEventListener('click', () => {
+    const to = usualWallet();
+    if (!to) return toast('Сначала добавьте кошелёк');
+    openTx({ type: 'transfer', from: id, to });
+  });
   $('#i-interest', sh)?.addEventListener('click', () => {
     let src = S.incomes.find(i => /процент/i.test(i.name));
     if (!src) { src = { id: uid(), name: 'Проценты', icon: 'percent', color: '#14b8a6' }; S.incomes.push(src); save(); }
@@ -2585,7 +2582,7 @@ function hideTip() { tip.hidden = true; tipEl?.classList.remove('on'); tipEl = n
 view.addEventListener('scroll', hideTip, { passive: true });
 
 /* =========================================================
-   Insights: stories under the month title, and a tip right after a purchase.
+   A tip right after a purchase.
    Everything is counted on the phone from the records — no AI, works offline.
    ========================================================= */
 const monthOf = (k = 0) => new Date(now.getFullYear(), now.getMonth() + k, 1);
@@ -2610,173 +2607,6 @@ function monthExp(ym, upToDay) {
   return { by, total, subs: Object.values(subs) };
 }
 
-function insights() {
-  const out = [];
-  const m0 = monthOf(), ym = ymOf(m0), day = now.getDate(), dim = daysIn(m0);
-  const first = S.tx.reduce((a, t) => (!a || t.date < a ? t.date : a), null);
-  if (!first) return out;
-  const cur = monthExp(ym);
-  const pm = monthOf(-1), pym = ymOf(pm);
-  const hasPrev = first < `${ym}-01`;
-  const prevSame = hasPrev ? monthExp(pym, day) : null;
-  const prevFull = hasPrev ? monthExp(pym) : null;
-  // last three full months + this one, for the bar charts
-  const months = [-3, -2, -1, 0].map(k => monthOf(k)).filter(d => ymOf(d) >= first.slice(0, 7));
-  const monthBars = catId => months.map(d => {
-    const e = monthExp(ymOf(d));
-    const v = catId ? e.by[catId] || 0 : e.total;
-    return { label: MON_AXIS[d.getMonth()], v, now: ymOf(d) === ym };
-  });
-  const pace = v => (v / day) * dim;
-
-  // 1. a category growing faster than last month
-  if (prevSame && day >= 5) {
-    let best = null;
-    for (const c of S.categories) {
-      const v = cur.by[c.id] || 0, p = prevSame.by[c.id] || 0;
-      if (p > 0 && v - p >= 3000 && (v - p) / p >= 0.15 && (!best || v - p > best.d)) best = { c, v, p, d: v - p };
-    }
-    if (best) {
-      const { c, v, p } = best, pct = Math.round(((v - p) / p) * 100);
-      const subs = cur.subs.filter(e => e.to === c.id).sort((a, b) => b.sum - a.sum).slice(0, 3);
-      out.push({
-        id: `up:${ym}:${c.id}`, label: `${c.name} +${pct}%`, icon: c.icon, color: c.color,
-        title: `На «${c.name}» уходит на ${pct}% больше, чем в ${MON_PREP[pm.getMonth()]}`,
-        text: `К этому дню: ${fmt0(v)} против ${fmt0(p)}. В таком темпе к концу месяца — ${fmt0(pace(v))}${c.budget ? ` при лимите ${fmt0(c.budget)}` : ''}.`,
-        bars: monthBars(c.id), rows: subs.map(e => [`${e.sub} · ${e.n} ${plural(e.n, ['раз', 'раза', 'раз'])}`, fmt0(e.sum)]),
-        action: ['Открыть в аналитике', () => { UI.openCat = c.id; setTab('analytics'); }],
-      });
-    }
-  }
-
-  // 2. a category limit that will run out before the month ends
-  const upCat = out[0]?.id.startsWith('up:') ? out[0].id.split(':')[2] : null; // one story per category is enough
-  for (const c of S.categories) {
-    const v = cur.by[c.id] || 0;
-    if (c.id === upCat || !c.budget || v >= c.budget || day < 3 || pace(v) <= c.budget * 1.05) continue;
-    const endDay = Math.min(dim, Math.max(day, Math.floor(c.budget / (v / day))));
-    out.push({
-      id: `lim:${ym}:${c.id}`, label: `Лимит ${c.name}`, icon: 'calendar', color: c.color,
-      title: `Лимит «${c.name}» закончится примерно ${endDay} ${MON_GEN[m0.getMonth()]}`,
-      text: `Потрачено ${fmt0(v)} из ${fmt0(c.budget)}. Чтобы уложиться, до конца месяца — не больше ${fmt0((c.budget - v) / (dim - day + 1))} в день.`,
-      bars: monthBars(c.id), action: ['Открыть в аналитике', () => { UI.openCat = c.id; setTab('analytics'); }],
-    });
-    break;
-  }
-
-  // 3. a small purchase that adds up
-  const freq = cur.subs.filter(e => e.n >= 4).sort((a, b) => b.sum - a.sum)[0];
-  if (freq) {
-    const c = findOr('category', freq.to);
-    out.push({
-      id: `freq:${ym}:${lowerRu(freq.sub)}:${Math.floor(freq.n / 5)}`, label: freq.sub, icon: c.icon, color: c.color,
-      title: `«${freq.sub}» — ${freq.n} ${plural(freq.n, ['раз', 'раза', 'раз'])} за месяц`,
-      text: `Всего ${fmt0(freq.sum)}, в среднем ${fmt0(freq.sum / freq.n)} за раз. Если вдвое реже — останется около ${fmt0(freq.sum / 2)}.`,
-    });
-  }
-
-  // 4. where the month is heading
-  if (day >= 3 && cur.total > 0) {
-    const f = pace(cur.total), pt = prevFull?.total || 0;
-    const cmp = pt ? Math.round(((f - pt) / pt) * 100) : 0;
-    out.push({
-      id: `fc:${ym}:${Math.floor((day - 1) / 7)}`, label: 'Прогноз', icon: 'trending-up', color: '#0ea5e9',
-      title: `За ${MONTHS[m0.getMonth()].toLowerCase()} уйдёт около ${fmt0(f)}`,
-      text: `Сейчас ${fmt0(cur.total)} за ${day} ${plural(day, DAYS)}.${pt ? ` Это ${cmp > 0 ? `на ${cmp}% больше` : cmp < 0 ? `на ${-cmp}% меньше` : 'столько же'}, чем за весь ${MONTHS[pm.getMonth()].toLowerCase()} (${fmt0(pt)}).` : ''}`,
-      bars: monthBars().map(b => (b.now ? { ...b, v: f, label: b.label + ' ≈' } : b)),
-    });
-  }
-
-  // 5. bills and subscriptions against income
-  const billsSum = allBills().reduce((a, b) => a + b.amount, 0);
-  if (billsSum > 0) {
-    let inc = 0, n = 0;
-    for (const k of [-3, -2, -1]) {
-      const d = monthOf(k), y = ymOf(d);
-      if (y < first.slice(0, 7)) continue;
-      n++;
-      inc += S.tx.filter(t => t.type === 'income' && t.date.startsWith(y)).reduce((a, t) => a + t.amount, 0);
-    }
-    if (n && inc > 0) {
-      const pct = Math.round((billsSum / (inc / n)) * 100);
-      out.push({
-        id: `bills:${ym}:${pct}`, label: 'Платежи', icon: 'repeat', color: '#8b5cf6',
-        title: `Платежи и подписки — ${pct}% дохода`,
-        text: `${fmt0(billsSum)} в месяц при среднем доходе ${fmt0(inc / n)}.`,
-        rows: allBills().sort((a, b) => b.amount - a.amount).slice(0, 5).map(b => [b.name, fmt0(b.amount)]),
-        action: ['Открыть план трат', () => openPlan()],
-      });
-    }
-  }
-
-  // 6. how far a savings goal is
-  const bal = balances();
-  const dep = S.wallets.find(w => w.dep && w.goalAmount > (bal[w.id] || 0));
-  if (dep) {
-    const left = dep.goalAmount - (bal[dep.id] || 0);
-    const since = ymd(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 90));
-    const inflow = S.tx.filter(t => t.to === dep.id && t.date >= since && (t.type === 'transfer' || t.type === 'income')).reduce((a, t) => a + t.amount, 0) / 3;
-    const gp = goalPlan(dep, bal[dep.id] || 0);
-    const need = gp?.pmt >= 1 ? ` Чтобы успеть к ${goalBy(dep.goalDate)}, откладывай по ${fmt0(gp.pmt)} в месяц (с учётом процентов).` : '';
-    out.push({
-      id: `goal:${dep.id}:${Math.round(left / 50000)}`, label: dep.goal || dep.name, icon: dep.icon, color: dep.color,
-      title: `До цели «${dep.goal || dep.name}» осталось ${fmt0(left)}`,
-      text: (inflow > 0 ? `Откладываешь в среднем ${fmt0(inflow)} в месяц — это примерно ${Math.ceil(left / inflow)} ${plural(Math.ceil(left / inflow), ['месяц', 'месяца', 'месяцев'])}.` : 'За последние три месяца пополнений не было.') + need,
-    });
-  }
-  return out;
-}
-
-const seenStories = () => pref.get('storiesSeen', []);
-function storiesRow() {
-  const list = insights();
-  UI.stories = list;
-  if (!list.length) return '';
-  const seen = new Set(seenStories());
-  // new ones first
-  const order = list.map((s, i) => ({ s, i })).sort((a, b) => seen.has(a.s.id) - seen.has(b.s.id));
-  return `<div class="row stories">${order.map(({ s, i }) => `<button class="story ${seen.has(s.id) ? 'seen' : ''}" data-act="story" data-i="${i}" style="${cv(s.color)}">
-    <span class="sring"><span class="coin">${icon(s.icon)}</span></span><span class="slabel">${esc(s.label)}</span></button>`).join('')}</div>`;
-}
-
-function openStory(i) {
-  const list = UI.stories || [];
-  const s = list[i];
-  if (!s) return closeStory();
-  const seen = seenStories();
-  if (!seen.includes(s.id)) pref.set('storiesSeen', [...seen, s.id].slice(-200));
-  let el = $('#story');
-  if (!el) { el = document.createElement('div'); el.id = 'story'; document.body.appendChild(el); }
-  const top = Math.max(1, ...(s.bars || []).map(b => b.v));
-  el.style.cssText = cv(s.color);
-  el.innerHTML = `
-    <div class="st-bars">${list.map((_, k) => `<i class="${k < i ? 'done' : k === i ? 'on' : ''}"></i>`).join('')}</div>
-    <div class="st-head"><span class="coin">${icon(s.icon)}</span><span>${esc(s.label)}</span><button class="icon-btn" data-st="close" aria-label="Закрыть">${icon('x')}</button></div>
-    <div class="st-body">
-      <h2>${esc(s.title)}</h2>
-      <p>${esc(s.text)}</p>
-      ${s.bars?.length > 1 ? `<div class="st-chart">${s.bars.map(b => `<div class="${b.now ? 'now' : ''}"><i style="height:${Math.max(3, (b.v / top) * 100)}%"></i><span>${esc(b.label)}</span></div>`).join('')}</div>` : ''}
-      ${s.rows?.length ? `<div class="st-rows">${s.rows.map(([k, v]) => `<div><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join('')}</div>` : ''}
-    </div>
-    ${s.action ? `<button class="btn st-act" data-st="act">${esc(s.action[0])}</button>` : ''}
-    <div class="st-nav"><button data-st="prev" aria-label="Назад"></button><button data-st="next" aria-label="Дальше"></button></div>`;
-  el.hidden = false;
-  el.onclick = e => {
-    const b = e.target.closest('[data-st]');
-    if (!b) return;
-    const k = b.dataset.st;
-    if (k === 'close') return closeStory();
-    if (k === 'act') { closeStory(); return s.action[1](); }
-    if (k === 'prev') return i > 0 ? openStory(i - 1) : null;
-    if (k === 'next') return i < list.length - 1 ? openStory(i + 1) : closeStory();
-  };
-}
-function closeStory() {
-  const el = $('#story');
-  if (el) el.hidden = true;
-  if (UI.tab === 'home') render();
-}
-
 // One line right after a purchase — only when there's something worth saying
 function spendTip(t) {
   const c = find('category', t.to);
@@ -2796,39 +2626,11 @@ function spendTip(t) {
 }
 
 /* =========================================================
-   Voice & AI: «кофе 1500 с каспи и такси 2000» → expenses
-   The OpenAI key lives only in this device's storage — never in the code, the data or a backup.
-   Without a key (or offline) a simple parser on the phone does the job.
+   Recognising purchases by past records (Apple Pay): category, wallet, name
    ========================================================= */
-const AI = {
-  get key() { try { return localStorage.getItem('mt.openaiKey') || ''; } catch (e) { return ''; } },
-  set key(v) { try { v ? localStorage.setItem('mt.openaiKey', v) : localStorage.removeItem('mt.openaiKey'); } catch (e) { /* ignore */ } },
-  get model() { try { return localStorage.getItem('mt.openaiModel') || 'gpt-4o-mini'; } catch (e) { return 'gpt-4o-mini'; } },
-  set model(v) { try { localStorage.setItem('mt.openaiModel', v || 'gpt-4o-mini'); } catch (e) { /* ignore */ } },
+// Voice, AI and stories are gone — wipe what they kept on the phone, the OpenAI key first of all
+try { ['mt.openaiKey', 'mt.openaiModel', 'mt.storiesSeen'].forEach(k => localStorage.removeItem(k)); } catch (e) { /* ignore */ }
 
-  async json(system, user) {
-    if (!this.key) throw new Error('Добавьте ключ OpenAI в настройках');
-    let res;
-    try {
-      res = await fetch('https://api.openai.com/v1/chat/completions', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${this.key}` },
-        body: JSON.stringify({ model: this.model, temperature: 0.2, response_format: { type: 'json_object' },
-          messages: [{ role: 'system', content: system }, { role: 'user', content: user }] }),
-      });
-    } catch (e) { throw new Error('Нет связи с OpenAI'); }
-    if (!res.ok) {
-      if (res.status === 401) throw new Error('Ключ OpenAI не подходит — проверьте его в настройках');
-      if (res.status === 429) throw new Error('Лимит OpenAI исчерпан или слишком много запросов');
-      if (res.status === 404) throw new Error(`Модель «${this.model}» недоступна — смените её в настройках`);
-      throw new Error(`Ошибка OpenAI (${res.status})`);
-    }
-    const data = await res.json();
-    try { return JSON.parse(data.choices[0].message.content); } catch (e) { throw new Error('ИИ ответил непонятно, попробуйте ещё раз'); }
-  },
-};
-
-const escRe = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const capFirst = s => (s ? s[0].toUpperCase() + s.slice(1) : s);
 
 // What was this bought with last time? The newest expense with the same description decides — this is how
@@ -2856,96 +2658,11 @@ const TRANSLIT = [['ee', 'и'], ['oo', 'у'], ['sh', 'ш'], ['ch', 'ч'], ['kh',
 const toCyr = s => TRANSLIT.reduce((a, [l, c]) => a.split(l).join(c), lowerRu(s));
 const walletStems = w => [...new Set([lowerRu(w.name), toCyr(w.name)].map(n => n.replace(/[^a-zа-я0-9]/g, '').slice(0, 4)).filter(n => n.length >= 3))];
 const catByName = name => S.categories.find(c => lowerRu(c.name) === lowerRu(name));
-const walletByName = name => spendWallets().find(w => lowerRu(w.name) === lowerRu(name));
 
-function parseSpendsLocal(text) {
-  const yesterday = /вчера/i.test(text);
-  const date = yesterday ? ymd(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1)) : today();
-  const out = [];
-  for (let ch of text.replace(/вчера/gi, ' ').split(/\s*(?:(?<!\d),|,(?!\d)|[;\n]|\s(?:и|плюс|потом|ещё|еще)\s)\s*/i)) {
-    const m = ch.match(/(\d[\d\s]*(?:[.,]\d+)?)\s*(тысяч[аи]?|тыс\.?|тыщ[иу]?|к(?![а-яё]))?/i);
-    if (!m) continue;
-    const amount = Math.round(parseFloat(m[1].replace(/\s/g, '').replace(',', '.')) * (m[2] ? 1000 : 1) * 100) / 100;
-    if (!(amount > 0)) continue;
-    let rest = ` ${lowerRu(ch.slice(0, m.index))} ${lowerRu(ch.slice(m.index + m[0].length))} `.replace(/(\s)(?:тенге|тг)(?=\s)|₸/g, '$1');
-    let from = null;
-    for (const w of spendWallets()) {
-      const re = new RegExp(`\\s(?:(?:с|со|на|через|по|картой)\\s+)?(?:${walletStems(w).map(escRe).join('|')})[а-яa-z]*(?=\\s)`);
-      if (walletStems(w).length && re.test(rest)) { from = w.id; rest = rest.replace(re, ' '); break; }
-    }
-    const sub = capFirst(rest.replace(/\s(?:за|на|в)\s*$/i, ' ').replace(/^\s*(?:за|на)\s/i, ' ').replace(/\s+/g, ' ').trim());
-    const g = guessFromHistory(sub);
-    out.push({ amount, sub, to: g?.to || catByName(sub)?.id || null, from: from || g?.from || usualWallet(), date });
-  }
-  return out;
-}
-
-async function parseSpendsAI(text) {
-  const recent = [], seen = new Set();
-  for (const t of sortTx(S.tx.filter(t => t.type === 'expense' && t.sub && find('category', t.to)))) {
-    const k = lowerRu(t.sub);
-    if (seen.has(k)) continue;
-    seen.add(k);
-    recent.push(`${t.sub} → ${findOr('category', t.to).name}`);
-    if (recent.length >= 40) break;
-  }
-  const r = await AI.json(
-    `Ты разбираешь короткую запись трат на русском (могут встречаться казахские слова) и возвращаешь только JSON:
-{"items":[{"amount": сумма в тенге числом, "what": "на что, коротко, с большой буквы", "category": "точное название из списка категорий или null", "new_category": "короткое название новой категории — только если ни одна из списка не подходит, иначе null", "wallet": "точное название кошелька из списка или null", "date": "YYYY-MM-DD"}]}
-Сегодня ${today()}. «Вчера» — это ${ymd(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1))}. «Полторы тысячи», «1.5к», «тыщу» — пиши числами.
-Категории: ${S.categories.map(c => c.name).join(', ')}.
-Кошельки: ${spendWallets().map(w => w.name).join(', ')}.
-Как человек раньше относил траты (что → категория): ${recent.join('; ') || 'пока нет'}.
-Не выдумывай траты, которых нет в тексте. Переводы и доходы пропускай.`, text);
-  const items = Array.isArray(r?.items) ? r.items : [];
-  return items.map(x => {
-    const amount = Math.round(Number(String(x.amount).replace(/[^\d.,]/g, '').replace(',', '.')) * 100) / 100;
-    const sub = capFirst(String(x.what || '').trim().slice(0, 40));
-    const g = guessFromHistory(sub);
-    const cat = catByName(x.category || '') || (g && find('category', g.to));
-    return {
-      amount, sub,
-      to: cat?.id || null,
-      newCat: !cat && x.new_category ? capFirst(String(x.new_category).trim().slice(0, 24)) : '',
-      from: walletByName(x.wallet || '')?.id || g?.from || usualWallet(),
-      date: /^\d{4}-\d{2}-\d{2}$/.test(x.date || '') && x.date <= today() ? x.date : today(),
-    };
-  }).filter(x => x.amount > 0);
-}
-
-function openVoice(text = '') {
-  // iOS asks for the microphone on every launch of a home-screen app, so dictation goes through the keyboard's 🎤
-  const sh = openSheet(`
-    ${sheetHead('Записать траты')}
-    <textarea id="v-text" class="vtext" rows="3" placeholder="кофе 1500 с каспи и такси 2000" enterkeyhint="done">${esc(text)}</textarea>
-    <div class="vhint">Нажмите 🎤 на клавиатуре и продиктуйте — или напишите текстом.
-      ${AI.key ? '' : '<br>Без ключа OpenAI разбираю сам — простые фразы вроде «обед 2500 с каспи». <button class="linkish" data-act="ai">Подключить ИИ</button>'}</div>
-    <div class="actions"><button class="btn primary" id="v-go">${AI.key ? 'Разобрать с ИИ' : 'Разобрать'}</button></div>`);
-  const ta = $('#v-text', sh);
-  setTimeout(() => ta.focus(), 300);
-  $('#v-go', sh).onclick = async () => {
-    const t = ta.value.trim();
-    if (!t) return shake(ta);
-    let items, note = '';
-    if (AI.key) {
-      const btn = $('#v-go', sh);
-      btn.disabled = true;
-      btn.textContent = 'Разбираю…';
-      try { items = await parseSpendsAI(t); }
-      catch (e) { items = parseSpendsLocal(t); note = `${e.message}. Разобрал сам — проверьте.`; }
-      if (!sh.isConnected) return;
-      btn.disabled = false;
-    } else items = parseSpendsLocal(t);
-    if (!items.length) return toast('Не нашёл сумм — напишите, например, «обед 2500»');
-    openVoiceReview(items, t, note);
-  };
-}
-
-// opts: title, back (false hides «Назад»), onSaved(recs) after the records are stored, onCancel when closed without saving
-function openVoiceReview(items, text, note = '', opts = {}) {
+// opts: title, onSaved(recs) after the records are stored, onCancel when closed without saving
+function openReview(items, opts = {}) {
   if (!S.categories.length || !spendWallets().length) return toast('Нужны хотя бы один кошелёк и одна категория');
-  const catOpts = it => `${it.newCat ? `<option value="new" selected>＋ ${esc(it.newCat)} (новая)</option>` : ''}
-    ${it.to ? '' : it.newCat ? '' : '<option value="" selected disabled>Категория?</option>'}
+  const catOpts = it => `${it.to ? '' : '<option value="" selected disabled>Категория?</option>'}
     ${S.categories.map(c => `<option value="${c.id}" ${c.id === it.to ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}`;
   const row = (it, i) => `<div class="vrow" data-i="${i}">
     <div class="vrow-top">
@@ -2954,7 +2671,7 @@ function openVoiceReview(items, text, note = '', opts = {}) {
       <button class="icon-btn v-del" aria-label="Убрать">${icon('x')}</button>
     </div>
     <div class="vrow-sel">
-      <select class="v-cat ${it.to || it.newCat ? '' : 'need'}">${catOpts(it)}</select>
+      <select class="v-cat ${it.to ? '' : 'need'}">${catOpts(it)}</select>
       <select class="v-w">${spendWallets().map(w => `<option value="${w.id}" ${w.id === it.from ? 'selected' : ''}>${esc(w.name)}</option>`).join('')}</select>
     </div>
     ${it.date !== today() || it.card || it.raw ? `<div class="v-date">${[it.date !== today() ? dayLabel(it.date) : '', it.card ? esc(it.card) : '',
@@ -2962,9 +2679,8 @@ function openVoiceReview(items, text, note = '', opts = {}) {
   </div>`;
   const sh = openSheet(`
     ${sheetHead(opts.title || 'Проверьте')}
-    ${note ? `<div class="vnote">${esc(note)}</div>` : ''}
     <div id="v-list">${items.map(row).join('')}</div>
-    <div class="actions">${opts.onDecline ? '<button class="btn" id="v-skip">Не записывать</button>' : opts.back === false ? '' : '<button class="btn" id="v-back">Назад</button>'}<button class="btn primary" id="v-save"></button></div>`);
+    <div class="actions">${opts.onDecline ? '<button class="btn" id="v-skip">Не записывать</button>' : ''}<button class="btn primary" id="v-save"></button></div>`);
   const total = () => {
     const rows = $$('.vrow', sh);
     const sum = rows.reduce((a, r) => a + (money($('.v-amt', r).value) || 0), 0);
@@ -2984,7 +2700,6 @@ function openVoiceReview(items, text, note = '', opts = {}) {
     if (opts.onDecline && !$$('.vrow', sh).length) closeSheet(); // nothing left to look at
   });
   $('#v-skip', sh)?.addEventListener('click', () => { opts.onDecline($$('.vrow', sh).map(r => items[+r.dataset.i])); closeSheet(); });
-  $('#v-back', sh)?.addEventListener('click', () => openVoice(text));
   $('#v-save', sh).onclick = () => {
     const rows = $$('.vrow', sh);
     if (!rows.length) { opts.onSaved?.([]); return closeSheet(); }
@@ -2996,22 +2711,7 @@ function openVoiceReview(items, text, note = '', opts = {}) {
       recs.push({ it, amount, sub: $('.v-sub', r).value.trim(), to: cat.value, from: $('.v-w', r).value });
     }
     const undo = snapshot();
-    const created = {};
     for (const x of recs) {
-      if (x.to === 'new') {
-        const name = x.it.newCat;
-        if (!created[name]) {
-          const ex = catByName(name);
-          if (ex) created[name] = ex.id;
-          else {
-            const ic = BOK_ICONS.find(([re]) => re.test(lowerRu(name)))?.[1] || 'shopping-bag';
-            const c = { id: uid(), name, icon: ic, color: COLORS[(S.categories.length * 5 + 3) % COLORS.length], budget: 0 };
-            S.categories.push(c);
-            created[name] = c.id;
-          }
-        }
-        x.to = created[name];
-      }
       const t = { id: uid(), type: 'expense', from: x.from, to: x.to, amount: x.amount, date: x.it.date, sub: x.sub, note: '', ts: Date.now() };
       if (x.it.ext) t.ext = x.it.ext; // Apple Pay inbox row id — never import it twice
       if (x.it.card) t.card = x.it.card;
@@ -3035,33 +2735,10 @@ function openVoiceReview(items, text, note = '', opts = {}) {
   };
 }
 
-function openAISettings() {
-  const sh = openSheet(`
-    ${sheetHead('ИИ (OpenAI)')}
-    <p class="set-note" style="padding:0 0 8px">ИИ разбирает голосовые и текстовые записи трат и подбирает категории. Без ключа работает простой разбор на телефоне.</p>
-    <div class="field"><span>Ключ API</span><input id="ai-key" type="password" placeholder="${AI.key ? '•••• сохранён' : 'sk-…'}" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="done"></div>
-    <div class="field"><span>Модель</span><input id="ai-model" value="${esc(AI.model)}" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="done"></div>
-    <p class="set-note" style="padding:10px 0 0">Ключ хранится только на этом телефоне: его нет в коде, в данных и в резервной копии. Создайте отдельный ключ и поставьте месячный лимит трат в кабинете OpenAI. В OpenAI уходит только текст, который вы диктуете, плюс названия ваших категорий и кошельков.</p>
-    <div class="actions">
-      ${AI.key ? `<button class="btn danger" id="ai-del">Удалить ключ</button>` : ''}
-      <button class="btn primary" id="ai-save">Сохранить</button>
-    </div>`);
-  sh.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') e.target.blur(); });
-  $('#ai-save', sh).onclick = () => {
-    const k = $('#ai-key', sh).value.trim();
-    if (k) AI.key = k;
-    AI.model = $('#ai-model', sh).value.trim();
-    closeSheet();
-    render();
-    toast(AI.key ? 'ИИ подключён' : 'Сохранено');
-  };
-  $('#ai-del', sh)?.addEventListener('click', () => { AI.key = ''; closeSheet(); render(); toast('Ключ удалён'); });
-}
-
 /* =========================================================
    Apple Pay: a Shortcuts automation drops each purchase into a Supabase table; the app takes them,
    you confirm the categories, and they are deleted there. The project address, key and secret live
-   only on this phone, like the OpenAI key.
+   only on this phone.
    ========================================================= */
 const INBOX = {
   get cfg() { try { return JSON.parse(localStorage.getItem('mt.inbox')) || {}; } catch (e) { return {}; } },
@@ -3116,16 +2793,6 @@ function walletForCard(card) {
   return spendWallets().find(w => walletStems(w).some(st => c.includes(st)))?.id || null;
 }
 
-async function aiCategorize(names) {
-  const r = await AI.json(
-    `Для каждого магазина или заведения подбери категорию расходов. Отвечай только JSON:
-{"items":[{"merchant":"как в запросе","category":"точное название из списка или null","new_category":"короткое название новой категории, только если ничего не подходит, иначе null"}]}
-Категории: ${S.categories.map(c => c.name).join(', ')}.`, names.join('\n'));
-  const out = {};
-  for (const x of Array.isArray(r?.items) ? r.items : []) out[lowerRu(x.merchant)] = x;
-  return out;
-}
-
 // small pill above the tab bar while Supabase is being asked, so a wait never looks like nothing happens
 let syncTimer;
 function syncPill(msg, busy) {
@@ -3169,26 +2836,11 @@ async function checkInbox(manual, quiet) {
       return { rid: r.id, ext: rowKey(r), card: r.card || '', raw: r.merchant || '', amount: looseAmount(r.amount), sub, to: g?.to || null,
         from: walletForCard(r.card) || g?.from || usualWallet(), date: ymd(paidAt(r)) };
     });
-    let note = '';
-    const unknown = [...new Set(items.filter(it => !it.to && it.sub).map(it => it.sub))];
-    if (unknown.length && AI.key) {
-      syncPill(`Нашёл ${items.length} ${plural(items.length, ['покупку', 'покупки', 'покупок'])}, подбираю категории…`, true);
-      try {
-        const ai = await aiCategorize(unknown);
-        for (const it of items) {
-          const x = !it.to && ai[lowerRu(it.sub)];
-          if (!x) continue;
-          const c = catByName(x.category || '');
-          if (c) it.to = c.id; else if (x.new_category) it.newCat = capFirst(String(x.new_category).trim().slice(0, 24));
-        }
-      } catch (e) { note = `${e.message}. Категории выберите сами.`; }
-    }
     syncPill();
     if (!manual && !sheetRoot.hidden) return; // something opened meanwhile — ask next time
     const ids = fresh.map(r => r.id);
-    openVoiceReview(items, '', note, {
+    openReview(items, {
       title: `Apple Pay · ${items.length} ${plural(items.length, ['покупка', 'покупки', 'покупок'])}`,
-      back: false,
       // removed rows count as declined: they're deleted from Supabase too
       onSaved: () => INBOX.done(ids).catch(() => toast('Сохранено, но Supabase не ответил — уберу записи в следующий раз')),
       // declined right in the list: gone from Supabase at once, so it never comes back
@@ -3270,9 +2922,8 @@ function renderSettings() {
       <button class="set-row" data-act="bills">${icon('repeat')}Платежи и подписки<small>${S.plan.bills.length}</small></button>
       <button class="set-row" data-act="loans">${icon('credit-card')}Рассрочки и кредиты<small>${S.loans.filter(l => loanLeft(l) > 0).length}</small></button>
       <button class="set-row" data-act="applepay">${icon('credit-card')}Apple Pay<small>${INBOX.ready ? 'подключён' : 'выключен'}</small></button>
-      <button class="set-row" data-act="ai">${icon('key-round')}ИИ (OpenAI)<small>${AI.key ? 'подключён' : 'нет ключа'}</small></button>
     </div>
-    <div class="set-note">План показывает, сколько можно потратить сегодня, чтобы денег хватило до зарплаты.</div>
+    <div class="set-note">План показывает, сколько денег свободно до зарплаты и на сколько дней их хватит.</div>
 
     <div class="group-title">Оформление</div>
     <div class="seg theme-seg">
@@ -3564,9 +3215,6 @@ const ACTIONS = {
   debts: el => { clearSel(); openDebts(el.dataset.dir); },
   loans: () => { clearSel(); S.loans.length ? openLoans() : openLoanForm(); },
   'pay-bank': el => { clearSel(); payBank(el.dataset.id); },
-  voice: () => { clearSel(); openVoice(); },
-  story: el => { clearSel(); openStory(+el.dataset.i); },
-  ai: () => openAISettings(),
   applepay: () => openApplePay(),
   bills: () => { openPlan(); setTimeout(() => $('.lrow', sheetRoot)?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 320); },
   reset: () => {

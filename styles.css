@@ -223,23 +223,17 @@ input, select { font: inherit; font-size: 16px; color: var(--text); }
 /* ---------- spending plan card ---------- */
 /* the daily limit card takes the colour of its state: fine / running low / over */
 .plan { --hc: var(--pos); padding: 20px; cursor: pointer; background: color-mix(in srgb, var(--hc) 13%, var(--bg)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--hc) 26%, var(--bg)); }
-.plan.warn { --hc: #fbbf24; }
 .plan.over { --hc: var(--neg); }
-:root[data-theme="light"] .plan.warn { --hc: #d18a00; }
 .plan:active { opacity: .85; }
 .plan-label { font-size: 13px; font-weight: 600; color: color-mix(in srgb, var(--hc) 55%, var(--text)); }
 .plan-big { font-size: 46px; font-weight: 800; font-variant-numeric: tabular-nums; letter-spacing: -.04em; line-height: 1.05; margin-top: 4px; }
-.plan-delta { font-size: 13px; font-weight: 600; color: var(--hc); margin-top: 4px; }
-.plan-delta.down { color: color-mix(in srgb, var(--hc) 55%, var(--text)); }
 .spark-head { display: flex; justify-content: space-between; font-size: 12px; color: color-mix(in srgb, var(--hc) 55%, var(--text)); margin-top: 14px; }
 .spark { display: flex; align-items: flex-end; gap: 4px; height: 44px; margin-top: 6px; }
 .spark i { flex: 1; min-height: 3px; border-radius: 3px; background: color-mix(in srgb, var(--hc) 28%, var(--bg)); }
 .spark i.now { background: var(--hc); }
-.anim .spark i { animation: grow .6s cubic-bezier(.2, .8, .2, 1) both; transform-origin: bottom; }
 @keyframes grow { from { transform: scaleY(0); } }
 .plan-meta { display: flex; justify-content: space-between; gap: 10px; font-size: 13px; color: color-mix(in srgb, var(--hc) 55%, var(--text)); margin-top: 10px; font-variant-numeric: tabular-nums; }
 .plan-meta span:last-child { text-align: right; }
-.plan-note { font-size: 13px; font-weight: 600; color: var(--hc); margin-top: 8px; }
 .today-line { font-size: 13px; color: var(--text-2); margin: -2px 4px 12px; }
 .today-line b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
 .plan-bills { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text-2); margin-top: 6px; }
@@ -600,9 +594,6 @@ input, select { font: inherit; font-size: 16px; color: var(--text); }
 .pk { background: var(--surface-2); border-radius: 16px; padding: 12px 14px; display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .pk span { font-size: 12px; color: var(--text-2); }
 .pk b { font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.pk.neg b { color: var(--neg); }
-.pk-wide { font-size: 13px; color: var(--text-2); padding: 10px 2px 0; line-height: 1.4; }
-.pk-wide b { color: var(--text); font-variant-numeric: tabular-nums; }
 .how { margin: 10px 0 4px; font-size: 13px; color: var(--text-2); }
 .how summary { cursor: pointer; font-weight: 600; color: var(--accent); padding: 6px 2px; list-style: none; }
 .how summary::-webkit-details-marker { display: none; }
@@ -628,18 +619,7 @@ input, select { font: inherit; font-size: 16px; color: var(--text); }
 .set-card .chip.on { background: var(--accent); }
 .label.lrow small { white-space: nowrap; }
 
-/* ---------- voice / text entry ---------- */
-.qline { display: flex; align-items: center; gap: 8px; }
-.qline .row { flex: 1; min-width: 0; margin-right: 0; padding-right: 4px; }
-.mic-btn { flex: none; width: 44px; height: 44px; margin-bottom: 6px; border: 0; border-radius: 50%; background: var(--accent); color: var(--on-accent); display: grid; place-items: center; }
-.mic-btn .i { width: 20px; height: 20px; }
-.mic-btn:active { transform: scale(.94); }
-.vtext { width: 100%; box-sizing: border-box; margin-top: 6px; padding: 14px 16px; border: 0; border-radius: 18px; background: var(--surface-2); color: var(--text); font: inherit; font-size: 18px; line-height: 1.4; resize: none; outline: none; }
-.vhint { font-size: 13px; line-height: 1.45; color: var(--text-2); margin: 10px 2px 0; }
-.linkish { border: 0; background: none; padding: 0; color: var(--accent); font-weight: 600; font-size: 13px; }
-.rec-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--neg); animation: pulse-dot 1s ease-in-out infinite; }
-@keyframes pulse-dot { 50% { opacity: .3; } }
-.vnote { font-size: 13px; color: var(--exp); margin: 4px 2px 8px; line-height: 1.4; }
+/* ---------- Apple Pay review ---------- */
 .vrow { background: var(--surface-2); border-radius: 18px; padding: 10px 12px; margin-top: 10px; display: flex; flex-direction: column; gap: 8px; }
 .vrow-top { display: flex; align-items: center; gap: 6px; }
 .vrow input { border: 0; background: none; outline: none; color: var(--text); min-width: 0; }
@@ -654,48 +634,6 @@ input, select { font: inherit; font-size: 16px; color: var(--text); }
 .vrow-sel select { font-size: 16px; } /* iOS zooms into fields with smaller text */
 .vrow-sel select.need { box-shadow: inset 0 0 0 1.5px var(--exp); color: var(--exp); }
 .v-date { font-size: 12px; color: var(--text-2); }
-
-/* ---------- insights: stories ---------- */
-.stories { gap: 14px; padding-top: 0; padding-bottom: 12px; }
-.story { flex: none; width: 70px; display: flex; flex-direction: column; align-items: center; gap: 6px; border: 0; background: none; padding: 0; }
-.sring { width: 64px; height: 64px; box-sizing: border-box; border-radius: 50%; padding: 3px; box-shadow: inset 0 0 0 2.5px var(--accent); display: grid; place-items: center; }
-.sring .coin { width: 54px; height: 54px; border-radius: 50%; }
-.sring .coin .i { width: 22px; height: 22px; }
-.story.seen .sring { box-shadow: inset 0 0 0 2px var(--surface-2); }
-.story.seen .coin { opacity: .65; }
-.slabel { font-size: 12px; font-weight: 600; max-width: 70px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.story.seen .slabel { font-weight: 500; color: var(--text-2); }
-
-#story { position: fixed; inset: 0; z-index: 150; display: flex; flex-direction: column; gap: 16px;
-  padding: calc(env(safe-area-inset-top) + 12px) 20px calc(env(safe-area-inset-bottom) + 20px);
-  background: color-mix(in srgb, var(--c) 20%, var(--bg)); color: var(--text); animation: rise .2s ease; }
-#story[hidden] { display: none; }
-.st-bars { display: flex; gap: 4px; }
-.st-bars i { flex: 1; height: 3px; border-radius: 2px; background: color-mix(in srgb, var(--text) 20%, transparent); }
-.st-bars i.done, .st-bars i.on { background: var(--c); }
-.st-head { display: flex; align-items: center; gap: 10px; font-size: 14px; font-weight: 600; position: relative; z-index: 2; }
-.st-head .coin { width: 32px; height: 32px; border-radius: 50%; }
-.st-head .coin .i { width: 16px; height: 16px; }
-.st-head span:nth-child(2) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.st-head .icon-btn { width: 44px; height: 44px; color: var(--text); }
-.st-body { flex: 1; display: flex; flex-direction: column; gap: 16px; overflow-y: auto; }
-.st-body h2 { margin: 18px 0 0; font-size: 32px; font-weight: 800; letter-spacing: -.03em; line-height: 1.12; }
-.st-body p { margin: 0; font-size: 16px; line-height: 1.5; color: color-mix(in srgb, var(--c) 30%, var(--text)); }
-.st-chart { display: flex; align-items: flex-end; gap: 10px; height: 150px; margin-top: 4px; }
-.st-chart div { flex: 1; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 6px; }
-.st-chart i { width: 100%; border-radius: 10px; background: color-mix(in srgb, var(--c) 30%, var(--bg)); animation: grow .6s cubic-bezier(.2, .8, .2, 1) both; transform-origin: bottom; }
-.st-chart .now i { background: var(--c); }
-.st-chart span { font-size: 12px; color: var(--text-2); }
-.st-chart .now span { color: var(--text); font-weight: 700; }
-.st-rows { display: flex; flex-direction: column; gap: 10px; padding: 16px; border-radius: 20px; background: color-mix(in srgb, var(--text) 7%, transparent); }
-.st-rows div { display: flex; justify-content: space-between; gap: 12px; font-size: 15px; }
-.st-rows b { font-variant-numeric: tabular-nums; white-space: nowrap; }
-.st-act { flex: none; position: relative; z-index: 2; background: var(--c); color: var(--on); }
-/* tap the left third to go back, anywhere else to go on */
-.st-nav { position: absolute; left: 0; right: 0; top: 90px; bottom: 90px; display: flex; z-index: 1; }
-.st-nav button { border: 0; background: none; padding: 0; }
-.st-nav button:first-child { flex: 1; }
-.st-nav button:last-child { flex: 2; }
 
 /* ---------- tip after a purchase ---------- */
 .cdot { position: absolute; right: 2px; top: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--exp); box-shadow: 0 0 0 2px var(--bg); }
@@ -769,8 +707,6 @@ input, select { font: inherit; font-size: 16px; color: var(--text); }
 .stepper b { min-width: 72px; text-align: center; font-size: 17px; font-variant-numeric: tabular-nums; }
 .mchips { display: flex; gap: 6px; padding: 0 0 12px; border-bottom: 1px solid var(--line); }
 .mchips .chip { flex: 1; }
-.vnote.ok { color: var(--text-2); background: var(--surface-2); border-radius: 14px; padding: 12px 14px; margin-top: 10px; }
-.vnote[hidden] { display: none; }
 .pp-best { display: flex; flex-direction: column; gap: 8px; margin-top: 14px; padding: 16px; border-radius: 20px; background: color-mix(in srgb, var(--pos) 13%, var(--bg)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--pos) 26%, var(--bg)); }
 .pp-best small { font-size: 11px; font-weight: 700; color: var(--pos); letter-spacing: .04em; }
 .pp-best > b { font-size: 16px; line-height: 1.35; }
@@ -808,3 +744,12 @@ input, select { font: inherit; font-size: 16px; color: var(--text); }
 .nw .owe { background: var(--neg); }
 .tabbar button span { white-space: nowrap; }
 .dep-acts { margin: 0 0 6px; } .dep-acts .btn { height: 46px; font-size: 15px; }
+.loan-del { width: 100%; margin-top: 16px; }
+
+/* the plan card on the home screen: three short lines */
+.plan.compact { padding: 12px 16px; }
+.plan-row { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.plan.compact .plan-big { font-size: 26px; margin-top: 0; }
+.plan.compact .plan-meta { margin-top: 4px; }
+.plan-last { font-size: 13px; font-weight: 600; color: var(--hc); margin-top: 2px; }
+.plan.compact .plan-bill { margin-top: 8px; padding-top: 8px; }
