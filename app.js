@@ -1131,6 +1131,22 @@ function bankColorFor(l) {
   return `color-mix(in srgb, ${b?.color || '#8b5cf6'} ${100 - i * 22}%, var(--text))`;
 }
 
+const LOAN_KINDS = { inst: ['рассрочки', ['рассрочка', 'рассрочки', 'рассрочек']], credit: ['кредиты', ['кредит', 'кредита', 'кредитов']] };
+// Installments and credits are wiped separately; closed ones go too. Recorded payments stay, tagged as before.
+function deleteAllLoans(kind) {
+  const items = S.loans.filter(l => l.kind === kind), [name, forms] = LOAN_KINDS[kind];
+  if (!items.length) return;
+  const left = items.reduce((a, l) => a + loanLeft(l), 0);
+  if (!confirm(`Удалить все ${name}?\n\n${items.length} ${plural(items.length, forms)}, осталось выплатить ${fmt0(left)}. Долг исчезнет без погашения, деньги с кошелька не спишутся. Уже записанные платежи останутся в расходах.`)) return;
+  const undo = snapshot();
+  S.loans = S.loans.filter(l => l.kind !== kind);
+  S.banks = S.banks.filter(b => S.loans.some(l => l.bank === b.id));
+  save();
+  render();
+  S.loans.length ? openLoans() : closeSheet();
+  toast(`Удалено: ${items.length} ${plural(items.length, forms)}`, undo);
+}
+
 function openLoans() {
   const items = activeLoans();
   const monthly = bankBills().reduce((a, b) => a + b.amount, 0);
@@ -1179,10 +1195,14 @@ function openLoans() {
     <div class="actions">
       <button class="btn" id="ln-add">${icon('plus')} Добавить</button>
       ${items.length ? '<button class="btn primary" id="ln-early">Закрыть досрочно</button>' : ''}
-    </div>`);
+    </div>
+    ${Object.keys(LOAN_KINDS).filter(k => S.loans.filter(l => l.kind === k).length > 1).map(k =>
+      `<button class="btn danger loan-del" data-delall="${k}">${icon('trash-2')} Удалить все ${LOAN_KINDS[k][0]}</button>`).join('')}`);
   $('#ln-add', sh).onclick = () => openLoanForm();
   $('#ln-early', sh)?.addEventListener('click', () => openPrepay());
   sh.addEventListener('click', e => {
+    const all = e.target.closest('[data-delall]');
+    if (all) return deleteAllLoans(all.dataset.delall);
     const l = e.target.closest('[data-loan]');
     if (l) return openLoanForm(l.dataset.loan);
     const b = e.target.closest('[data-bank]');
